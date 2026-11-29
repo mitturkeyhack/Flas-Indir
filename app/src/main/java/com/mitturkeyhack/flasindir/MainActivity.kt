@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val testUrl = intent?.getStringExtra("test_url")
         if (testUrl != null) {
+            getExternalFilesDir(null)
             DownloadService.start(this, testUrl, nameFromUrl(testUrl), null, intent?.getStringExtra("test_dir"))
         }
         setContent {

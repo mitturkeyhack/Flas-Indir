@@ -160,7 +160,11 @@ object Dl {
                 }
                 var lastT = System.nanoTime()
                 var lastB = written
-                val out = sink.open(resumed)
+                val out = try {
+                    sink.open(resumed)
+                } catch (e: IOException) {
+                    throw Fatal("Flash diskteki dosya açılamadı (${e.message}). Flash diski çıkarıp takıp klasörü yeniden seç.")
+                }
                 try {
                     c.inputStream.use { inp ->
                         val buf = ByteArray(256 * 1024)
