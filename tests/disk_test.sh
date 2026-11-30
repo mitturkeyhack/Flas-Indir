@@ -4,7 +4,7 @@
 set -x
 mkdir -p out
 rm -f out/disk.img
-gradle --no-daemon -q :ventoy:run --args="out/disk.img 1024 out/work" || { echo "FAIL: kurulum calismadi"; exit 1; }
+gradle --no-daemon -q :ventoy:run --args="$PWD/out/disk.img 1024 $PWD/out/work" || { echo "FAIL: kurulum calismadi"; exit 1; }
 
 sfdisk -d out/disk.img | tee out/sfdisk.txt
 grep -q "type=7, bootable" out/sfdisk.txt || { echo "FAIL: 1. bolum yok"; exit 1; }
