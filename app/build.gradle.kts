@@ -12,8 +12,9 @@ android {
         applicationId = "com.mitturkeyhack.flasindir"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        val vCode = (project.findProperty("vCode") as String?)?.toIntOrNull() ?: 1
+        versionCode = vCode
+        versionName = "1.$vCode"
     }
 
     signingConfigs {
@@ -45,4 +46,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("me.jahnen.libaums:core:0.10.0")
+    implementation(project(":ventoy"))
 }

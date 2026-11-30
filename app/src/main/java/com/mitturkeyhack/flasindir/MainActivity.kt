@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,15 +45,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 fun nameFromUrl(u: String): String {
@@ -93,11 +99,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Root() {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { ctx.getSharedPreferences("p", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(prefs.getString("url", "") ?: "") }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
     var web by remember { mutableStateOf(false) }
+    var ventoy by remember { mutableStateOf(false) }
     val st by Dl.state.collectAsState()
+
+    val current = remember { Update.currentCode(ctx) }
+    var latest by remember { mutableStateOf<Int?>(null) }
+    var updMsg by remember { mutableStateOf("") }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -105,6 +117,33 @@ fun Root() {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        latest = withContext(Dispatchers.IO) { Update.latestCode() }
+    }
+
+    val doUpdate: () -> Unit = {
+        scope.launch(Dispatchers.IO) {
+            try {
+                updMsg = "İndiriliyor %0"
+                Update.downloadAndInstall(ctx) { updMsg = "İndiriliyor %$it" }
+                updMsg = "Kurulum ekranı açıldı"
+            } catch (e: Update.NeedPermission) {
+                updMsg = "İzin ekranında izin ver, sonra Güncelle'ye tekrar bas"
+            } catch (e: Exception) {
+                updMsg = "Güncelleme indirilemedi: ${e.message}"
+            }
+        }
+    }
+    val doCheck: () -> Unit = {
+        scope.launch {
+            val l = withContext(Dispatchers.IO) { Update.latestCode() }
+            latest = l
+            val msg = when {
+                l == null -> "Sürüm bilgisine ulaşılamadı"
+                l > current -> "Yeni sürüm var"
+                else -> "Uygulama güncel"
+            }
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -117,6 +156,11 @@ fun Root() {
             },
             onClose = { web = false }
         )
+    } else if (ventoy) {
+        VentoyScreen(onClose = {
+            Vt.reset()
+            ventoy = false
+        })
     } else {
         when (st.phase) {
             Phase.IDLE, Phase.ERROR -> HomeScreen(
@@ -131,7 +175,13 @@ fun Root() {
                     prefs.edit().putString("folder", it).apply()
                 },
                 st = st,
-                onWeb = { web = true }
+                onWeb = { web = true },
+                version = current,
+                newVersion = latest?.takeIf { it > current },
+                updMsg = updMsg,
+                onUpdate = doUpdate,
+                onCheck = doCheck,
+                onVentoy = { ventoy = true }
             )
             Phase.DOWNLOADING, Phase.RETRYING, Phase.PAUSED -> ProgressScreen(st, url, folder)
             Phase.DONE, Phase.HASHING -> DoneScreen(st, folder)
@@ -146,7 +196,13 @@ fun HomeScreen(
     folder: String?,
     onFolder: (String) -> Unit,
     st: DlState,
-    onWeb: () -> Unit
+    onWeb: () -> Unit,
+    version: Int,
+    newVersion: Int?,
+    updMsg: String,
+    onUpdate: () -> Unit,
+    onCheck: () -> Unit,
+    onVentoy: () -> Unit
 ) {
     val ctx = LocalContext.current
     var err by remember { mutableStateOf<String?>(null) }
@@ -179,7 +235,28 @@ fun HomeScreen(
             .padding(horizontal = 20.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Flaş İndir", style = MaterialTheme.typography.headlineSmall)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Flaş İndir", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onCheck) { Text("v$version") }
+        }
+        if (newVersion != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Yeni sürüm var: v$newVersion", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (updMsg.isEmpty()) "Uygulama içinden indirip kurar" else updMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(onClick = onUpdate) { Text("Güncelle") }
+                }
+            }
+        }
         Text(
             "Büyük dosyaları flash diske direkt indirir. Bağlantı koparsa kaldığı yerden devam eder.",
             style = MaterialTheme.typography.bodyMedium,
@@ -208,6 +285,9 @@ fun HomeScreen(
         )
         OutlinedButton(onClick = onWeb, modifier = Modifier.fillMaxWidth()) {
             Text("Microsoft sayfasından link al")
+        }
+        OutlinedButton(onClick = onVentoy, modifier = Modifier.fillMaxWidth()) {
+            Text("Flash diski Ventoy yap")
         }
 
         Text("Kaydedilecek yer", style = MaterialTheme.typography.labelLarge)
@@ -440,4 +520,146 @@ private const val WIN11 = "https://www.microsoft.com/software-download/windows11
 private fun isIsoLink(u: String): Boolean {
     val l = u.lowercase()
     return l.contains(".iso") && l.contains("microsoft")
+}
+
+@Composable
+fun VentoyScreen(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val vs by Vt.state.collectAsState()
+    var confirm by remember { mutableStateOf("") }
+    var warn by remember { mutableStateOf<String?>(null) }
+    val working = vs.phase == VPhase.WORKING
+
+    LaunchedEffect(Unit) { Vt.scan(ctx) }
+    androidx.compose.runtime.DisposableEffect(working) {
+        view.keepScreenOn = working
+        onDispose { view.keepScreenOn = false }
+    }
+    BackHandler(enabled = true) { if (!working) onClose() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            if (working) "Ventoy kuruluyor" else if (vs.phase == VPhase.DONE) "Ventoy kuruldu" else "Flash diski Ventoy yap",
+            style = MaterialTheme.typography.headlineSmall
+        )
+
+        when (vs.phase) {
+            VPhase.IDLE, VPhase.SEARCHING -> {
+                Text("Flash disk aranıyor…", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "USB izni sorulursa onayla.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            VPhase.ERROR -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        vs.message,
+                        modifier = Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Button(onClick = { Vt.scan(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Tekrar ara") }
+            }
+            VPhase.READY -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(vs.deviceName, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "${fmtSize(vs.sizeBytes)} · bulundu",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "Flash diskteki her şey silinir",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            "Önemli dosyaların varsa önce başka yere kopyala. Kurulum sırasında flash diski çıkarma.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = {
+                        confirm = it
+                        warn = null
+                    },
+                    label = { Text("Onaylamak için SİL yaz") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                warn?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                Button(
+                    onClick = {
+                        if (confirm.trim().uppercase(Locale("tr", "TR")) == "SİL") {
+                            Vt.install(ctx)
+                        } else {
+                            warn = "Onaylamak için kutuya SİL yaz"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Ventoy'u kur") }
+            }
+            VPhase.WORKING, VPhase.DONE -> {
+                val labels = listOf(
+                    "Ventoy dosyaları indiriliyor",
+                    "Bölümler oluşturuluyor",
+                    "Önyükleme dosyaları yazılıyor",
+                    "Kontrol ediliyor"
+                )
+                val doneLabels = listOf(
+                    "Ventoy dosyaları indirildi",
+                    "Bölümler oluşturuldu",
+                    "Önyükleme dosyaları yazıldı",
+                    "Kontrol edildi"
+                )
+                for (i in labels.indices) {
+                    val mark = when {
+                        vs.phase == VPhase.DONE || vs.stage > i -> "✓"
+                        vs.stage == i -> "…"
+                        else -> "○"
+                    }
+                    val text = if (mark == "✓") doneLabels[i] else labels[i]
+                    Text("$mark  $text", style = MaterialTheme.typography.bodyLarge)
+                }
+                val p = if (vs.phase == VPhase.DONE) 1f else ((vs.stage * 100 + vs.pct) / 400f).coerceIn(0f, 1f)
+                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                if (vs.phase == VPhase.DONE) {
+                    Text(
+                        "Flash disk Ventoy oldu. Şimdi çıkarıp tekrar tak, sonra ISO'yu indir.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Kapat") }
+                } else {
+                    Text(
+                        "Kurulum sırasında flash diski çıkarma ve uygulamayı kapatma.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (!working && vs.phase != VPhase.DONE) {
+            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Geri") }
+        }
+    }
 }

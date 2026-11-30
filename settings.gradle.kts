@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "FlasIndir"
-include(":app")
+include(":app", ":ventoy")
