@@ -43,12 +43,12 @@ sudo losetup -d $L1 $L2
 
 shot() { # $1 ad, $2.. qemu argumanlari
   NAME=$1; shift
-  qemu-system-x86_64 -m 1024 "$@" -drive file=out/disk.img,format=raw -vga std -display none \
+  qemu-system-x86_64 -m 1024 "$@" -drive file=$PWD/out/disk.img,format=raw -vga std -display none \
     -monitor unix:/tmp/mon-$NAME.sock,server,nowait -daemonize -pidfile /tmp/q-$NAME.pid
   OK=0
   for i in $(seq 1 24); do
     sleep 10
-    echo "screendump out/$NAME.ppm" | socat - UNIX-CONNECT:/tmp/mon-$NAME.sock >/dev/null 2>&1
+    echo "screendump $PWD/out/$NAME.ppm" | socat - UNIX-CONNECT:/tmp/mon-$NAME.sock >/dev/null 2>&1
     convert out/$NAME.ppm -resize 200% out/$NAME.png 2>/dev/null
     TXT=$(tesseract out/$NAME.png - 2>/dev/null | tr -s '\n' ' ')
     echo "$NAME $i: $TXT"
