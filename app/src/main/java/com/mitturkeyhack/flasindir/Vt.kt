@@ -48,8 +48,8 @@ class UsbDisk(private val d: BlockDeviceDriver) : RawDisk {
         var off = 0
         var cur = lba
         while (off < data.size) {
-            val n = minOf(131072, data.size - off)
-            d.write(cur, ByteBuffer.wrap(data.copyOfRange(off, off + n)))
+            val n = minOf(CHUNK, data.size - off)
+            retry { d.write(cur, ByteBuffer.wrap(data.copyOfRange(off, off + n))) }
             cur += n / 512
             off += n
         }
@@ -60,14 +60,27 @@ class UsbDisk(private val d: BlockDeviceDriver) : RawDisk {
         var done = 0
         var cur = lba
         while (done < out.size) {
-            val n = minOf(131072, out.size - done)
+            val n = minOf(CHUNK, out.size - done)
             val arr = ByteArray(n)
-            d.read(cur, ByteBuffer.wrap(arr))
+            retry { d.read(cur, ByteBuffer.wrap(arr)) }
             arr.copyInto(out, done)
             cur += n / 512
             done += n
         }
         return out
+    }
+
+    private fun retry(op: () -> Unit) {
+        var last: Exception? = null
+        repeat(4) { i ->
+            try { op(); return } catch (e: Exception) { last = e; Thread.sleep(300L * (i + 1)) }
+        }
+        throw last!!
+    }
+
+    companion object {
+        // Bazı telefonlar (ör. Huawei) USB'de 16 KB'den büyük aktarımlarda takılıyor
+        const val CHUNK = 16384
     }
 }
 
