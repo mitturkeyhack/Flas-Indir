@@ -40,16 +40,18 @@ data class VState(
     val message: String = ""
 )
 
-class UsbDisk(private val d: BlockDeviceDriver) : RawDisk {
-    override val blockSize: Int get() = d.blockSize
-    override val blocks: Long get() = d.blocks
+class UsbDisk(private var d: BlockDeviceDriver, private val reopen: () -> BlockDeviceDriver) : RawDisk {
+    override val blockSize: Int = d.blockSize
+    override val blocks: Long = d.blocks
 
     override fun write(lba: Long, data: ByteArray) {
         var off = 0
         var cur = lba
         while (off < data.size) {
             val n = minOf(CHUNK, data.size - off)
-            retry { d.write(cur, ByteBuffer.wrap(data.copyOfRange(off, off + n))) }
+            val part = data.copyOfRange(off, off + n)
+            val at = cur
+            retry("yazma", at) { d.write(at, ByteBuffer.wrap(part)) }
             cur += n / 512
             off += n
         }
@@ -62,7 +64,8 @@ class UsbDisk(private val d: BlockDeviceDriver) : RawDisk {
         while (done < out.size) {
             val n = minOf(CHUNK, out.size - done)
             val arr = ByteArray(n)
-            retry { d.read(cur, ByteBuffer.wrap(arr)) }
+            val at = cur
+            retry("okuma", at) { d.read(at, ByteBuffer.wrap(arr)) }
             arr.copyInto(out, done)
             cur += n / 512
             done += n
@@ -70,12 +73,17 @@ class UsbDisk(private val d: BlockDeviceDriver) : RawDisk {
         return out
     }
 
-    private fun retry(op: () -> Unit) {
+    /** Hata olursa bekler, USB bağlantısını kapatıp yeniden açar ve aynı yerden devam eder. */
+    private fun retry(what: String, lba: Long, op: () -> Unit) {
         var last: Exception? = null
-        repeat(4) { i ->
-            try { op(); return } catch (e: Exception) { last = e; Thread.sleep(300L * (i + 1)) }
+        for (i in 0 until 6) {
+            try { op(); return } catch (e: Exception) {
+                last = e
+                Thread.sleep(1500L * (i + 1))
+                try { d = reopen() } catch (e2: Exception) { last = e2 }
+            }
         }
-        throw last!!
+        throw IOException("USB $what hatası (sektör $lba): ${last?.message}")
     }
 
     companion object {
@@ -153,7 +161,7 @@ object Vt {
                     requestPermission(app, usb, d.usbDevice)
                     return@launch
                 }
-                openDevice(d)
+                openDevice(app, d)
             } catch (e: Exception) {
                 err("Flash disk açılamadı: ${e.message}")
             }
@@ -181,7 +189,22 @@ object Vt {
         usb.requestPermission(device, pi)
     }
 
-    private fun openDevice(d: UsbMassStorageDevice) {
+    /** Aynı flash diske yeniden bağlanır (izin tekrar istenmez). */
+    private fun reopenRaw(app: Context): BlockDeviceDriver {
+        try { dev?.close() } catch (_: Exception) {}
+        dev = null
+        Thread.sleep(1000)
+        val usb = app.getSystemService(Context.USB_SERVICE) as UsbManager
+        val d = UsbMassStorageDevice.getMassStorageDevices(app).firstOrNull()
+            ?: throw IOException("Flash disk bağlantısı koptu")
+        if (!usb.hasPermission(d.usbDevice)) throw IOException("Flash disk yeniden bağlandı, USB izni gerekiyor")
+        captured = null
+        d.init()
+        dev = d
+        return captured ?: throw IOException("Disk bilgisi okunamadı")
+    }
+
+    private fun openDevice(app: Context, d: UsbMassStorageDevice) {
         closeDev()
         captured = null
         d.init()
@@ -192,7 +215,7 @@ object Vt {
             return
         }
         dev = d
-        disk = UsbDisk(bd)
+        disk = UsbDisk(bd) { reopenRaw(app) }
         state.value = VState(
             phase = VPhase.READY,
             deviceName = d.usbDevice.productName ?: "USB Flash Disk",
@@ -215,13 +238,13 @@ object Vt {
                 work.deleteRecursively()
                 work.mkdirs()
                 val tag = Net.latestVentoyTag()
-                val tgz = File(work, "ventoy.tar.gz")
+                // Tekrar denemede yeniden indirmesin diye çalışma klasörü dışında tutulur
+                val tgz = File(app.cacheDir, "ventoy-$tag.tar.gz")
                 Net.download(Net.ventoyTarUrl(tag), tgz) { d, t ->
                     if (t > 0) progress(0, (d * 100 / t).toInt())
                 }
                 progress(0, 100)
                 val files = Tar.extractVentoy(tgz, File(work, "files"))
-                tgz.delete()
                 Installer(dsk, files) { st, p -> progress(st, p) }.install()
                 closeDev()
                 state.update { it.copy(phase = VPhase.DONE, stage = 4, pct = 100) }
