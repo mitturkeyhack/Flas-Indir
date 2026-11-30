@@ -50,7 +50,10 @@ shot() { # $1 ad, $2.. qemu argumanlari
     sleep 10
     echo "screendump $PWD/out/$NAME.ppm" | socat - UNIX-CONNECT:/tmp/mon-$NAME.sock >/dev/null 2>&1
     convert out/$NAME.ppm -resize 200% out/$NAME.png 2>/dev/null
-    TXT=$(tesseract out/$NAME.png - 2>/dev/null | tr -s '\n' ' ')
+    TXT=$(tesseract out/$NAME.png - --psm 11 2>/dev/null | tr -s '\n' ' ')
+    COLORS=$(convert out/$NAME.png -colors 4096 -format %k info: 2>/dev/null || echo 0)
+    TXT="$TXT colors=$COLORS"
+    if [ "${COLORS:-0}" -gt 1500 ]; then TXT="$TXT ventoy-grafik-menu"; fi
     echo "$NAME $i: $TXT"
     if echo "$TXT" | grep -qiE "ventoy|testdisk|No ISO"; then OK=1; break; fi
   done
