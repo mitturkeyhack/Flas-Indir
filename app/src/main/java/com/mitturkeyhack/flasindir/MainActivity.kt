@@ -620,12 +620,14 @@ fun VentoyScreen(onClose: () -> Unit) {
             VPhase.WORKING, VPhase.DONE -> {
                 val labels = listOf(
                     "Ventoy dosyaları indiriliyor",
+                    "Flash'ın gerçek kapasitesi ölçülüyor",
                     "Bölümler oluşturuluyor",
                     "Önyükleme dosyaları yazılıyor",
                     "Kontrol ediliyor"
                 )
                 val doneLabels = listOf(
                     "Ventoy dosyaları indirildi",
+                    "Kapasite ölçüldü",
                     "Bölümler oluşturuldu",
                     "Önyükleme dosyaları yazıldı",
                     "Kontrol edildi"
@@ -639,9 +641,12 @@ fun VentoyScreen(onClose: () -> Unit) {
                     val text = if (mark == "✓") doneLabels[i] else labels[i]
                     Text("$mark  $text", style = MaterialTheme.typography.bodyLarge)
                 }
-                val p = if (vs.phase == VPhase.DONE) 1f else ((vs.stage * 100 + vs.pct) / 400f).coerceIn(0f, 1f)
+                val p = if (vs.phase == VPhase.DONE) 1f else ((vs.stage * 100 + vs.pct) / 500f).coerceIn(0f, 1f)
                 LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                 if (vs.phase == VPhase.DONE) {
+                    if (vs.message.isNotEmpty()) {
+                        Text(vs.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
                     Text(
                         "Flash disk Ventoy oldu. Şimdi çıkarıp tekrar tak, sonra ISO'yu indir.",
                         style = MaterialTheme.typography.bodyMedium,

@@ -4,6 +4,20 @@ import java.io.File
 
 /** Bilgisayarda sınama: aynı kurulum koduyla disk imajı üretir. */
 fun main(args: Array<String>) {
+    if (args[0] == "probetest") {
+        val gib = 1L shl 21
+        val claimed = 62L * gib - 12345
+        for (realGiB in listOf(4L, 8L, 16L, 32L)) {
+            val r = Probe.usableBlocks(FakeWrapDisk(claimed, realGiB * gib))
+            println("sahte ${realGiB}GiB -> kullanilabilir ${r * 512 / 1e9} GB")
+            if (r <= 0 || r > realGiB * gib) throw IllegalStateException("PROBE FAIL $realGiB")
+        }
+        val ok = Probe.usableBlocks(FakeWrapDisk(claimed, claimed))
+        println("saglam -> ${ok * 512 / 1e9} GB")
+        if (ok != claimed) throw IllegalStateException("PROBE FAIL saglam")
+        println("PROBE OK")
+        return
+    }
     val out = File(args[0])
     val sizeMiB = args[1].toLong()
     val work = File(args[2])

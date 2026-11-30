@@ -26,6 +26,9 @@ import ventoy.RawDisk
 import ventoy.Tar
 import java.io.File
 import java.io.IOException
+import ventoy.LimitedDisk
+import ventoy.Probe
+import java.util.Locale
 import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 
@@ -245,9 +248,27 @@ object Vt {
                 }
                 progress(0, 100)
                 val files = Tar.extractVentoy(tgz, File(work, "files"))
-                Installer(dsk, files) { st, p -> progress(st, p) }.install()
+                // Sahte kapasite testi
+                progress(1, 0)
+                val usable = Probe.usableBlocks(dsk) { p -> progress(1, p) }
+                val gb = { b: Long -> String.format(Locale.US, "%.1f", b * 512 / 1e9) }
+                var note = ""
+                var target: RawDisk = dsk
+                if (usable < dsk.blocks) {
+                    val need = 8_000_000_000L / 512
+                    if (usable < need) {
+                        closeDev()
+                        err("Bu flash disk sahte: ${gb(dsk.blocks)} GB görünüyor ama gerçekte yaklaşık ${gb(usable)} GB alanı var. " +
+                            "Windows için en az 8 GB gerçek alan gerekir. Başka bir flash disk kullan.")
+                        return@launch
+                    }
+                    target = LimitedDisk(dsk, usable)
+                    note = "Dikkat: Bu flash sahte çıktı. ${gb(dsk.blocks)} GB görünüyor ama gerçekte yaklaşık ${gb(usable)} GB. " +
+                        "Ventoy sadece gerçek alana kuruldu, Windows için yeterli."
+                }
+                Installer(target, files) { st, p -> progress(st + 1, p) }.install()
                 closeDev()
-                state.update { it.copy(phase = VPhase.DONE, stage = 4, pct = 100) }
+                state.update { it.copy(phase = VPhase.DONE, stage = 5, pct = 100, message = note) }
             } catch (e: Exception) {
                 closeDev()
                 err("Kurulum yarıda kaldı: ${e.message}. Flash diski çıkarıp tekrar takıp baştan dene.")
